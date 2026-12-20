@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Post } from '@nestjs/common';
 import { z } from 'zod';
+import { parseBody } from '../common/zod.js';
 import { ProductsService } from './products.service.js';
 
 const parseProductSchema = z.object({
@@ -13,10 +14,6 @@ export class ProductsController {
   /** POST /api/v1/products/parse (PRD section 7). */
   @Post('parse')
   parse(@Body() body: unknown) {
-    const parsed = parseProductSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new BadRequestException(parsed.error.issues.map((issue) => issue.message).join('; '));
-    }
-    return this.products.parse(parsed.data.url);
+    return this.products.parse(parseBody(parseProductSchema, body).url);
   }
 }
