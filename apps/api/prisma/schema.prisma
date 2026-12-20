@@ -1,0 +1,252 @@
+// KargoPadi database schema (PRD section 6).
+// Prisma 7: the datasource URL is provided by prisma7.config.ts, and the
+// client is generated as TypeScript into src/generated/prisma.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  CUSTOMER
+  SUPPORT_AGENT
+  SUPER_ADMIN
+}
+
+enum Platform {
+  TAOBAO
+  TMALL
+  ALIBABA_1688
+}
+
+enum CargoType {
+  GENERAL
+  SPECIAL
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID_QUEUED
+  PURCHASED_FROM_SELLER
+  SHIPPED_TO_WAREHOUSE
+  IN_WAREHOUSE
+  QC_READY
+  CONSOLIDATED
+  IN_TRANSIT
+  DELIVERED
+  ACTION_REQUIRED
+  CANCELLED
+  REFUNDED
+}
+
+enum ShippingLine {
+  EXPRESS_AIR
+  ECONOMY_AIR
+  SPECIAL_CARGO_AIR
+  SEA_FREIGHT
+}
+
+enum ParcelStatus {
+  PENDING_PAYMENT
+  PAID
+  CONSOLIDATED
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+}
+
+enum TransactionType {
+  WALLET_TOPUP
+  ORDER_PAYMENT
+  SHIPPING_PAYMENT
+  REFUND
+  ADJUSTMENT
+}
+
+enum TransactionStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REVERSED
+}
+
+enum PaymentGateway {
+  PAYSTACK
+  FLUTTERWAVE
+  WALLET
+  MANUAL
+}
+
+enum TicketStatus {
+  OPEN
+  PENDING
+  CLOSED
+}
+
+enum SenderRole {
+  CUSTOMER
+  SUPPORT_AGENT
+  SYSTEM
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  phone        String?  @unique
+  passwordHash String   @map("password_hash")
+  role         Role     @default(CUSTOMER)
+  walletNgn    Decimal  @default(0) @db.Decimal(14, 2) @map("wallet_ngn")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  orders       Order[]
+  parcels      Parcel[]
+  transactions Transaction[]
+  tickets      SupportTicket[]
+
+  @@map("users")
+}
+
+model Order {
+  id              String      @id @default(cuid())
+  userId          String      @map("user_id")
+  platform        Platform
+  sourceUrl       String      @map("source_url")
+  externalItemId  String      @map("external_item_id")
+  titleEn         String      @map("title_en")
+  skuId           String      @map("sku_id")
+  skuName         String      @map("sku_name")
+  qty             Int
+  rmbUnitPrice    Decimal     @db.Decimal(12, 2) @map("rmb_unit_price")
+  rmbDomesticShip Decimal     @default(0) @db.Decimal(12, 2) @map("rmb_domestic_ship")
+  fxRate          Decimal     @db.Decimal(14, 6) @map("fx_rate")
+  commissionNgn   Decimal     @db.Decimal(14, 2) @map("commission_ngn")
+  totalNgn        Decimal     @db.Decimal(14, 2) @map("total_ngn")
+  cargoType       CargoType   @default(GENERAL) @map("cargo_type")
+  partnerOrderId  String?     @map("partner_order_id")
+  status          OrderStatus @default(PENDING_PAYMENT)
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  user           User            @relation(fields: [userId], references: [id])
+  warehouseItems WarehouseItem[]
+  tickets        SupportTicket[]
+
+  @@index([userId, status])
+  @@index([partnerOrderId])
+  @@map("orders")
+}
+
+model WarehouseItem {
+  id               String    @id @default(cuid())
+  orderId          String    @map("order_id")
+  parcelId         String?   @map("parcel_id")
+  weightGrams      Int?      @map("weight_grams")
+  /// Raw dimensions as "LxWxH" in centimetres.
+  dimensionsCm     String?   @map("dimensions_cm")
+  /// Array of white-labeled QC media URLs (mirrored to our own storage).
+  qcMediaUrls      Json      @default("[]") @map("qc_media_urls")
+  storageExpiresAt DateTime? @map("storage_expires_at")
+  inspectedAt      DateTime? @map("inspected_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  order  Order   @relation(fields: [orderId], references: [id])
+  parcel Parcel? @relation(fields: [parcelId], references: [id])
+
+  @@index([parcelId])
+  @@index([orderId])
+  @@map("warehouse_items")
+}
+
+model Parcel {
+  id                  String        @id @default(cuid())
+  userId              String        @map("user_id")
+  shippingLine        ShippingLine  @map("shipping_line")
+  chargeableWeightG   Int?          @map("chargeable_weight_g")
+  shippingFeeNgn      Decimal       @default(0) @db.Decimal(14, 2) @map("shipping_fee_ngn")
+  deliveryAddressJson Json          @map("delivery_address_json")
+  partnerParcelId     String?       @map("partner_parcel_id")
+  trackingNumber      String?       @map("tracking_number")
+  status              ParcelStatus  @default(PENDING_PAYMENT)
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  user           User            @relation(fields: [userId], references: [id])
+  warehouseItems WarehouseItem[]
+  tickets        SupportTicket[]
+
+  @@index([userId, status])
+  @@index([trackingNumber])
+  @@map("parcels")
+}
+
+model Transaction {
+  id           String            @id @default(cuid())
+  userId       String            @map("user_id")
+  type         TransactionType
+  amountNgn    Decimal           @db.Decimal(14, 2) @map("amount_ngn")
+  /// Gateway reference; unique to guarantee webhook idempotency.
+  reference    String            @unique
+  gateway      PaymentGateway
+  metadataJson Json?             @map("metadata_json")
+  status       TransactionStatus @default(PENDING)
+  createdAt    DateTime          @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@map("transactions")
+}
+
+model SupportTicket {
+  id        String       @id @default(cuid())
+  userId    String       @map("user_id")
+  orderId   String?      @map("order_id")
+  parcelId  String?      @map("parcel_id")
+  subject   String
+  status    TicketStatus @default(OPEN)
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  user     User            @relation(fields: [userId], references: [id])
+  order    Order?          @relation(fields: [orderId], references: [id])
+  parcel   Parcel?         @relation(fields: [parcelId], references: [id])
+  messages TicketMessage[]
+
+  @@index([userId, status])
+  @@map("support_tickets")
+}
+
+model TicketMessage {
+  id          String     @id @default(cuid())
+  ticketId    String     @map("ticket_id")
+  senderRole  SenderRole @map("sender_role")
+  body        String
+  attachments Json       @default("[]")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_messages")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Json
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
