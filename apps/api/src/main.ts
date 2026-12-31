@@ -4,6 +4,8 @@ import { AppModule, ObserveInstrument } from './app.module.js';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
+    // Webhooks must be verified against the exact bytes received (Paystack HMAC).
+    rawBody: true,
   });
 
   app.setGlobalPrefix('api/v1');

@@ -8,7 +8,7 @@ import { computeStage1Quote } from '@kargopadi/shared';
 import type { CargoType, Platform } from '@kargopadi/shared';
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
-import type { Order } from '../generated/prisma/client.js';
+import type { Order, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ProductsService } from '../products/products.service.js';
 import { REDIS } from '../redis/redis.module.js';
@@ -17,7 +17,7 @@ import { WalletService } from '../wallet/wallet.service.js';
 /** Rate lock window (PRD FR-2.3). */
 const QUOTE_TTL_SECONDS = 30 * 60;
 
-interface LockedQuote {
+export interface LockedQuote {
   quoteId: string;
   userId: string;
   platform: Platform;
@@ -102,10 +102,7 @@ export class OrdersService {
 
   /** Create the order from a locked quote and pay it from the wallet in one atomic step. */
   async createFromQuote(userId: string, quoteId: string) {
-    const raw = await this.redis.get(`orders:quote:${quoteId}`);
-    if (!raw) throw new NotFoundException('Quote expired or not found');
-    const quote = JSON.parse(raw) as LockedQuote;
-    if (quote.userId !== userId) throw new NotFoundException('Quote expired or not found');
+    const quote = await this.loadLockedQuote(userId, quoteId);
 
     const order = await this.prisma.$transaction(async (tx) => {
       await this.wallet.debit(
@@ -119,29 +116,63 @@ export class OrdersService {
         },
         tx,
       );
-      return tx.order.create({
-        data: {
-          userId,
-          platform: quote.platform,
-          sourceUrl: quote.sourceUrl,
-          externalItemId: quote.itemId,
-          titleEn: quote.titleEn,
-          skuId: quote.skuId,
-          skuName: quote.skuName,
-          qty: quote.quantity,
-          rmbUnitPrice: quote.rmbUnitPrice,
-          rmbDomesticShip: quote.rmbDomesticShip,
-          fxRate: quote.fxRate,
-          commissionNgn: quote.commissionNgn,
-          totalNgn: quote.totalNgn,
-          cargoType: quote.cargoType,
-          status: 'PAID_QUEUED',
-        },
-      });
+      return tx.order.create({ data: orderDataFromQuote(quote) });
     });
 
     await this.redis.del(`orders:quote:${quoteId}`);
     return serializeOrder(order);
+  }
+
+  /** Load a user's locked quote (used to initialize a direct gateway payment). */
+  async getLockedQuote(userId: string, quoteId: string): Promise<LockedQuote> {
+    return this.loadLockedQuote(userId, quoteId);
+  }
+
+  /**
+   * Create the order for a quote already paid directly at the gateway.
+   * Idempotent per gateway reference: a duplicate webhook returns the
+   * existing transaction instead of creating a second order.
+   */
+  async createFromQuotePaidExternally(
+    quote: LockedQuote,
+    reference: string,
+    gateway: 'PAYSTACK' | 'FLUTTERWAVE',
+  ) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.transaction.findUnique({ where: { reference } });
+      if (existing) return { transaction: existing, createdOrder: false };
+
+      const order = await tx.order.create({ data: orderDataFromQuote(quote) });
+      const transaction = await tx.transaction.create({
+        data: {
+          userId: quote.userId,
+          type: 'ORDER_PAYMENT',
+          amountNgn: -quote.totalNgn,
+          reference,
+          gateway,
+          metadataJson: {
+            quoteId: quote.quoteId,
+            orderId: order.id,
+            sourceUrl: quote.sourceUrl,
+          } as Prisma.InputJsonValue,
+          status: 'SUCCESS',
+        },
+      });
+      return { transaction, createdOrder: true, order };
+    });
+
+    if (result.createdOrder) {
+      await this.redis.del(`orders:quote:${quote.quoteId}`);
+    }
+    return result;
+  }
+
+  private async loadLockedQuote(userId: string, quoteId: string): Promise<LockedQuote> {
+    const raw = await this.redis.get(`orders:quote:${quoteId}`);
+    if (!raw) throw new NotFoundException('Quote expired or not found');
+    const quote = JSON.parse(raw) as LockedQuote;
+    if (quote.userId !== userId) throw new NotFoundException('Quote expired or not found');
+    return quote;
   }
 
   async list(userId: string) {
@@ -151,6 +182,26 @@ export class OrdersService {
     });
     return orders.map(serializeOrder);
   }
+}
+
+export function orderDataFromQuote(quote: LockedQuote) {
+  return {
+    userId: quote.userId,
+    platform: quote.platform,
+    sourceUrl: quote.sourceUrl,
+    externalItemId: quote.itemId,
+    titleEn: quote.titleEn,
+    skuId: quote.skuId,
+    skuName: quote.skuName,
+    qty: quote.quantity,
+    rmbUnitPrice: quote.rmbUnitPrice,
+    rmbDomesticShip: quote.rmbDomesticShip,
+    fxRate: quote.fxRate,
+    commissionNgn: quote.commissionNgn,
+    totalNgn: quote.totalNgn,
+    cargoType: quote.cargoType,
+    status: 'PAID_QUEUED' as const,
+  };
 }
 
 export function serializeOrder(order: Order) {
