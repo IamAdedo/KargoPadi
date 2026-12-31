@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { CurrentUser, JwtAuthGuard, type AuthenticatedUser } from '../auth/auth.guards.js';
 import { parseBody } from '../common/zod.js';
@@ -35,5 +35,10 @@ export class OrdersController {
   @Get()
   list(@CurrentUser() user: AuthenticatedUser) {
     return this.orders.list(user.sub);
+  }
+
+  @Get(':id')
+  getOne(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.orders.getOne(user.sub, id);
   }
 }

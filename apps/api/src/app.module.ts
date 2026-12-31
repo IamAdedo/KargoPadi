@@ -4,6 +4,7 @@ import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
+import { FulfillmentModule } from './fulfillment/fulfillment.module.js';
 import { HealthController } from './health/health.controller.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
@@ -24,6 +25,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     WalletModule,
     OrdersModule,
     PaymentsModule,
+    FulfillmentModule,
     SettingsModule,
     ProductsModule,
     // Distributed tracing, auto-correlated logs, request/job metrics, error

@@ -9,6 +9,7 @@ import type { CargoType, Platform } from '@kargopadi/shared';
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import type { Order, Prisma } from '../generated/prisma/client.js';
+import { FulfillmentService } from '../fulfillment/fulfillment.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ProductsService } from '../products/products.service.js';
 import { REDIS } from '../redis/redis.module.js';
@@ -48,6 +49,7 @@ export class OrdersService {
     private readonly prisma: PrismaService,
     private readonly products: ProductsService,
     private readonly wallet: WalletService,
+    private readonly fulfillment: FulfillmentService,
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
@@ -120,6 +122,7 @@ export class OrdersService {
     });
 
     await this.redis.del(`orders:quote:${quoteId}`);
+    await this.fulfillment.tryDispatchOrder(order.id);
     return serializeOrder(order);
   }
 
@@ -140,7 +143,7 @@ export class OrdersService {
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.transaction.findUnique({ where: { reference } });
-      if (existing) return { transaction: existing, createdOrder: false };
+      if (existing) return { transaction: existing, createdOrder: false as const, order: undefined };
 
       const order = await tx.order.create({ data: orderDataFromQuote(quote) });
       const transaction = await tx.transaction.create({
@@ -163,6 +166,7 @@ export class OrdersService {
 
     if (result.createdOrder) {
       await this.redis.del(`orders:quote:${quote.quoteId}`);
+      await this.fulfillment.tryDispatchOrder(result.order!.id);
     }
     return result;
   }
@@ -181,6 +185,27 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
     });
     return orders.map(serializeOrder);
+  }
+
+  /** Single order with its warehouse inspection/QC records (locker detail). */
+  async getOne(userId: string, orderId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, userId },
+      include: { warehouseItems: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    return {
+      ...serializeOrder(order),
+      warehouseItems: order.warehouseItems.map((item) => ({
+        id: item.id,
+        parcelId: item.parcelId,
+        weightGrams: item.weightGrams,
+        dimensionsCm: item.dimensionsCm,
+        qcMediaUrls: item.qcMediaUrls,
+        storageExpiresAt: item.storageExpiresAt,
+        inspectedAt: item.inspectedAt,
+      })),
+    };
   }
 }
 
