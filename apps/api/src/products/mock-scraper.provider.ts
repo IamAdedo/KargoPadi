@@ -42,7 +42,7 @@ export class MockScraperProvider implements ScraperProvider {
           skuId: `${itemId}-sku-${i + 1}`,
           name: preset.name,
           priceRmb: Math.round((basePrice + i * 5) * 100) / 100,
-          stock: 10 + ((seed >> i) % 90),
+          stock: 10 + ((seed >>> (i * 8)) % 90),
           props: preset.props,
         };
       }),
