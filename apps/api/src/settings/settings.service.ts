@@ -56,9 +56,14 @@ export class SettingsService {
     };
   }
 
+  /** Generic numeric setting: `system_settings` value, else env, else fallback. */
+  async getNumberSetting(key: string, fallback: number): Promise<number> {
+    const values = await this.all();
+    return this.numberValue(values, key, key, fallback);
+  }
+
   /** Upsert pricing settings (FR-7.1). Only provided fields change. */
-  async updatePricingSettings(updatedBy: string, update: PricingConfigUpdate) {
-    const entries: Array<[string, number | undefined]> = [
+  async updatePricingSettings(updatedBy: string, update: PricingConfigUpdate) {    const entries: Array<[string, number | undefined]> = [
       [PRICING_SETTING_KEYS.fxRate, update.fxRateNgnPerRmb],
       [PRICING_SETTING_KEYS.fxSpreadPct, update.fxSpreadPct],
       [PRICING_SETTING_KEYS.commissionPct, update.commissionPct],

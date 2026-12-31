@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { FulfillmentModule } from './fulfillment/fulfillment.module.js';
 import { HealthController } from './health/health.controller.js';
 import { OrdersModule } from './orders/orders.module.js';
+import { ParcelsModule } from './parcels/parcels.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { ProductsModule } from './products/products.module.js';
@@ -24,6 +25,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AuthModule,
     WalletModule,
     OrdersModule,
+    ParcelsModule,
     PaymentsModule,
     FulfillmentModule,
     SettingsModule,
