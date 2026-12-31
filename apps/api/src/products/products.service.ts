@@ -1,13 +1,8 @@
-import {
-  BadGatewayException,
-  BadRequestException,
-  Inject,
-  Injectable,
-} from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { BadGatewayException, BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { computeStage1Quote } from '@kargopadi/shared';
 import type { Redis } from 'ioredis';
 import { REDIS } from '../redis/redis.module.js';
+import { SettingsService } from '../settings/settings.service.js';
 import {
   SCRAPER_PROVIDER,
   type ParsedProduct,
@@ -26,7 +21,7 @@ const CACHE_TTL_SECONDS = 6 * 60 * 60;
 @Injectable()
 export class ProductsService {
   constructor(
-    private readonly config: ConfigService,
+    private readonly settings: SettingsService,
     @Inject(SCRAPER_PROVIDER) private readonly scraper: ScraperProvider,
     private readonly translation: TranslationService,
     @Inject(REDIS) private readonly redis: Redis,
@@ -62,7 +57,7 @@ export class ProductsService {
     const scraped = await this.scraper.fetchProduct(platform, itemId, url.toString());
     const titleEn = await this.translation.translateToEnglish(scraped.titleZh);
 
-    const pricingConfig = this.pricingConfig();
+    const pricingConfig = await this.settings.getPricingConfig();
     const quantity = Math.max(1, scraped.minOrderQty);
 
     const result: ParsedProduct = {
@@ -96,15 +91,6 @@ export class ProductsService {
 
     await this.redis.set(cacheKey, JSON.stringify(result), 'EX', CACHE_TTL_SECONDS);
     return result;
-  }
-
-  private pricingConfig() {
-    return {
-      fxRateNgnPerRmb: Number(this.config.get('RMB_TO_NGN_RATE') ?? 220),
-      fxSpreadPct: Number(this.config.get('FX_SPREAD_PERCENT') ?? 2.5),
-      commissionPct: Number(this.config.get('COMMISSION_PERCENT') ?? 5),
-      minimumFeeNgn: Number(this.config.get('MIN_SERVICE_FEE_NGN') ?? 500),
-    };
   }
 
   private async resolveShortLink(url: URL): Promise<URL> {

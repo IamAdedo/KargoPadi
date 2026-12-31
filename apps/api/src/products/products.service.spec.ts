@@ -1,21 +1,19 @@
-import type { ConfigService } from '@nestjs/config';
 import type { Platform } from '@kargopadi/shared';
 import type { Redis } from 'ioredis';
 import { describe, expect, it, vi } from 'vitest';
+import type { SettingsService } from '../settings/settings.service.js';
 import type { ScraperProvider } from './product.types.js';
 import { ProductsService } from './products.service.js';
 import type { TranslationService } from './translation.service.js';
 
-const pricingEnv: Record<string, string> = {
-  RMB_TO_NGN_RATE: '200',
-  FX_SPREAD_PERCENT: '0',
-  COMMISSION_PERCENT: '5',
-  MIN_SERVICE_FEE_NGN: '100',
-};
-
-const configStub = {
-  get: (key: string, defaultValue?: unknown) => pricingEnv[key] ?? defaultValue,
-} as unknown as ConfigService;
+const settingsStub = {
+  getPricingConfig: async () => ({
+    fxRateNgnPerRmb: 200,
+    fxSpreadPct: 0,
+    commissionPct: 5,
+    minimumFeeNgn: 100,
+  }),
+} as unknown as SettingsService;
 
 const translationStub = {
   translateToEnglish: async (text: string) => `EN:${text}`,
@@ -55,7 +53,7 @@ describe('ProductsService', () => {
     const { provider } = createProvider();
     const redis = createRedis();
     const service = new ProductsService(
-      configStub,
+      settingsStub,
       provider,
       translationStub,
       redis as unknown as Redis,
@@ -89,7 +87,7 @@ describe('ProductsService', () => {
       cached: false,
     };
     const service = new ProductsService(
-      configStub,
+      settingsStub,
       provider,
       translationStub,
       createRedis({ 'products:parse:TAOBAO:123456': JSON.stringify(cachedPayload) }) as unknown as Redis,
@@ -105,7 +103,7 @@ describe('ProductsService', () => {
   it('rejects links from unsupported sites', async () => {
     const { provider } = createProvider();
     const service = new ProductsService(
-      configStub,
+      settingsStub,
       provider,
       translationStub,
       createRedis() as unknown as Redis,
