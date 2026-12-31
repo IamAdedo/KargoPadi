@@ -6,6 +6,7 @@ import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { FulfillmentModule } from './fulfillment/fulfillment.module.js';
 import { HealthController } from './health/health.controller.js';
+import { TicketsModule } from './tickets/tickets.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { ParcelsModule } from './parcels/parcels.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
@@ -28,6 +29,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ParcelsModule,
     PaymentsModule,
     FulfillmentModule,
+    TicketsModule,
     SettingsModule,
     ProductsModule,
     // Distributed tracing, auto-correlated logs, request/job metrics, error

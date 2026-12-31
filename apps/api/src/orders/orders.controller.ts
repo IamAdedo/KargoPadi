@@ -1,6 +1,12 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { CurrentUser, JwtAuthGuard, type AuthenticatedUser } from '../auth/auth.guards.js';
+import {
+  CurrentUser,
+  JwtAuthGuard,
+  Roles,
+  RolesGuard,
+  type AuthenticatedUser,
+} from '../auth/auth.guards.js';
 import { parseBody } from '../common/zod.js';
 import { OrdersService } from './orders.service.js';
 
@@ -40,5 +46,37 @@ export class OrdersController {
   @Get(':id')
   getOne(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.orders.getOne(user.sub, id);
+  }
+
+  /** POST /api/v1/orders/:id/after-sales - return/exchange inside the 72h QC window. */
+  @Post(':id/after-sales')
+  afterSales(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.orders.afterSales(user.sub, id, parseBody(afterSalesSchema, body));
+  }
+}
+
+const afterSalesSchema = z.object({
+  reason: z.string().min(3),
+  details: z.string().optional(),
+});
+
+const refundSchema = z.object({
+  reason: z.string().min(3),
+});
+
+@Controller('admin/orders')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('SUPER_ADMIN')
+export class AdminOrdersController {
+  constructor(private readonly orders: OrdersService) {}
+
+  /** POST /api/v1/admin/orders/:id/refund - full Stage 1 refund to the wallet. */
+  @Post(':id/refund')
+  refund(@Param('id') id: string, @Body() body: unknown) {
+    return this.orders.adminRefund(id, parseBody(refundSchema, body).reason);
   }
 }

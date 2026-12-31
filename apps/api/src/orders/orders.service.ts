@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { computeStage1Quote } from '@kargopadi/shared';
+import { computeStage1Quote, isWithinAfterSalesWindow } from '@kargopadi/shared';
 import type { CargoType, Platform } from '@kargopadi/shared';
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
@@ -185,6 +185,81 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
     });
     return orders.map(serializeOrder);
+  }
+
+  /**
+   * Return/exchange request inside the 72-hour QC window (FR-4.4).
+   * Opens an order-linked support ticket for the warehouse team to action.
+   */
+  async afterSales(userId: string, orderId: string, input: { reason: string; details?: string }) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, userId },
+      include: { warehouseItems: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status !== 'QC_READY') {
+      throw new BadRequestException('After-sales requests are only available after QC inspection');
+    }
+
+    const item = order.warehouseItems[0];
+    if (!item?.inspectedAt || !isWithinAfterSalesWindow(item.inspectedAt)) {
+      throw new BadRequestException('The 72-hour return/exchange window for this item has closed');
+    }
+
+    const ticket = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.supportTicket.create({
+        data: {
+          userId,
+          orderId: order.id,
+          subject: `Return/exchange request - ${order.skuName}`,
+          status: 'OPEN',
+        },
+      });
+      await tx.ticketMessage.create({
+        data: {
+          ticketId: created.id,
+          senderRole: 'CUSTOMER',
+          body: [input.reason, input.details].filter(Boolean).join('\n\n'),
+        },
+      });
+      return created;
+    });
+
+    return {
+      ticketId: ticket.id,
+      orderId: order.id,
+      status: ticket.status,
+      windowExpiresAt: new Date(item.inspectedAt.getTime() + 72 * 60 * 60 * 1000),
+    };
+  }
+
+  /**
+   * Full Stage 1 refund to the customer's wallet (FR-3.3).
+   * Idempotent per order: repeat calls return the already-refunded order.
+   */
+  async adminRefund(orderId: string, reason: string) {
+    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    if (order.status === 'REFUNDED') return serializeOrder(order);
+    if (order.status === 'DELIVERED' || order.status === 'CANCELLED') {
+      throw new BadRequestException(`Cannot refund an order in status ${order.status}`);
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.wallet.credit(
+        {
+          userId: order.userId,
+          amountNgn: Number(order.totalNgn),
+          type: 'REFUND',
+          reference: `refund-${order.id}`,
+          gateway: 'MANUAL',
+          metadata: { orderId: order.id, reason },
+        },
+        tx,
+      );
+      return tx.order.update({ where: { id: order.id }, data: { status: 'REFUNDED' } });
+    });
+
+    return serializeOrder(updated);
   }
 
   /** Single order with its warehouse inspection/QC records (locker detail). */
